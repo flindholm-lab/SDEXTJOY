@@ -3,9 +3,10 @@ TESTEX.PRG v1.0 - SDEXTJOY Diagnostics & Large-File Copy Test
 
 Files included in testex.zip:
   testex.prg  - Atari ST/STe diagnostic & copy-test program
-  README.TXT  - This readme file
+  testex.txt  - This readme file
   testex.st   - 720 KB Atari ST floppy image containing TESTEX.PRG
-                and README.TXT (for Gotek / floppy / Hatari)
+                and README.TXT (note: saving to A:\TESTEX.TXT writes
+                the debug report there)
 
 
 1. What TESTEX.PRG does
