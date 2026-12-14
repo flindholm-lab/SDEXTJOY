@@ -2,26 +2,67 @@
 
 An SD / SDHC card driver, cartridge boot ROM, FAT16 partitioner, desk accessory, and diagnostic suite for the **Atari STe / Mega STe / Falcon** Extended Joystick Port A.
 
-> Original idea by Zerosquare, driver v1.8 API by Orion\_ [2020], enhanced with logical sector scaling (`>32 MB` partitions on Atari TOS 1.x/2.x), cartridge ROM boot support, hot-swap mounting, and diagnostics. Licensed under the [GNU GPLv3](LICENSE).
+## History & Credits
+
+- **Original driver (v1.8 API, 2020):** Originally written by **Orion\_**, based on the original idea and help by **Zerosquare**.
+- **Enhanced version:** Improved and extended by **Fredrik Lindholm (`flindholm-lab`)** with large-partition logical sector scaling (`>32 MB` support on Atari TOS 1.x/2.x via expanded `_bufl` BCBs), hardened SPI/SDHC initialization and hot-swap handling, bootable cartridge ROM builds (`sdextjoycart*.rom`), updated `SDPART.PRG` / `SDEXTJOY.ACC` tooling, and `TESTEX.PRG` diagnostics.
+- Licensed under the [GNU GPLv3](LICENSE).
 
 ---
 
-## Hardware & Wiring
+## Hardware & How to Connect
 
-SDEXTJOY connects a standard 3.3V SPI microSD breakout module (or SD slot with level/voltage conditioning — see [schematic.GIF](schematic.GIF)) directly to **Extended Joystick Port A** (15-pin DB15, `$FF9201` / `$FF9202`):
+SD cards operate at **3.3 V**, whereas the Atari STe Extended Joystick Port A (15-pin DB15, `$FF9201` / `$FF9202`) uses **5 V** power and TTL I/O levels. **Do not connect a bare 3.3 V SD card directly to the 5 V joystick port lines** — use either a 5 V-tolerant microSD SPI module (with built-in 3.3 V regulator and level shifter) or a discrete 3.3 V regulator + buffer circuit.
 
-| DB15 Pin (Computer Side) | Signal |
-| :---: | :--- |
-| `4` | MOSI |
-| `3` | SCK |
-| `2` | CS |
-| `6` | MISO |
-| `7` | VCC (+5V) |
-| `9` | GND |
+### Extended Joystick Port A Pinout (Atari STe / Falcon, computer side)
 
-![SDEXTJOY Schematic](schematic.GIF)
+```text
+   _______________________________
+   \   5   4    3    2    1      /
+    \     10   9    8    7   6  /
+     \ 15  14   13  12   11    /
+      \_______________________/
 
-> Plain Atari ST / STFM machines do not have the Extended Joystick Ports (`$FF9202`); the cartridge ROM checks hardware presence automatically and skips installation on plain STs.
+  Pin 2 : CS   (Chip Select)
+  Pin 3 : SCK  (SPI Clock)
+  Pin 4 : MOSI (Data Out)
+  Pin 6 : MISO (Data In)
+  Pin 7 : +5V  (Power Supply)
+  Pin 9 : GND  (Ground)
+```
+
+### Text Wiring Diagram
+
+**Option A — Using a 5 V microSD SPI breakout module (with onboard 3.3 V regulator & level shifter):**
+
+```text
+  STe DB15 (Port A)          microSD SPI Module
+  -----------------          ------------------
+  Pin 7 (+5V)  ------------> VCC / +5V
+  Pin 9 (GND)  ------------> GND
+  Pin 2 (CS)   ------------> CS
+  Pin 3 (SCK)  ------------> SCK
+  Pin 4 (MOSI) ------------> MOSI
+  Pin 6 (MISO) <------------ MISO
+```
+
+**Option B — Discrete 3.3 V level-shifted circuit (`AMS1117-3.3` + `SN74LVC125`):**
+
+```text
+  Power (AMS1117-3.3):
+    DB15 Pin 7 (+5V) --+--[100nF]-- GND
+                       +--> IN (AMS1117-3.3) OUT --+--[100nF]--[10uF]-- GND
+                                                   +--> +3.3V (microSD VDD & 74LVC125 VCC)
+    DB15 Pin 9 (GND) -----> GND (AMS1117 GND, 74LVC125 GND & /OE1../OE4, microSD GND/SHLD)
+
+  Signal Buffers (SN74LVC125 powered at +3.3V, all /OE pins tied to GND):
+    DB15 Pin 4 (MOSI) --[3.3k]-- A1 (2)  | Y1 (3)  --------> microSD CMD   (pin 3)
+    DB15 Pin 3 (SCK)  --[3.3k]-- A2 (5)  | Y2 (6)  --------> microSD CLK   (pin 5)
+    DB15 Pin 2 (CS)   --[3.3k]-- A3 (9)  | Y3 (8)  --------> microSD DAT3  (pin 2, CS)
+    DB15 Pin 6 (MISO) <--------- Y4 (11) | A4 (12) --[3.3k]-- microSD DAT0  (pin 7)
+```
+
+> Plain Atari ST / STFM machines do not have Extended Joystick Ports (`$FF9202`); the cartridge ROM checks hardware presence automatically and skips installation on plain STs.
 
 ---
 
@@ -46,11 +87,17 @@ SDEXTJOY connects a standard 3.3V SPI microSD breakout module (or SD slot with l
 2. Optionally copy `sdextjoy.acc` to the root of your boot drive (`A:\` or `C:\`) so you can mount/unmount cards from the GEM menu bar at any time.
 3. Insert a FAT12/FAT16 SD card into the joystick-port adapter and power on your STe.
 
-When the driver loads, it initializes the SD card over SPI, scans the MBR / FAT16 boot sectors, hooks the Atari XBIOS/BIOS disk vectors, and mounts up to 4 partitions starting at `C:`.
+When the driver loads with a formatted SD card inserted, it initializes the card over SPI, scans the MBR and partition boot sectors, hooks the Atari BIOS vectors, and mounts up to 4 partitions starting at `C:`:
 
-![Loading SDEXTJOY Driver](screenshots/driver_load.png)
-
-*(Captured in Hatari without physical joystick-port SD hardware attached, so `SD Init:` ends with `Error`; on an STe with a formatted SD card inserted it prints `OK`, `Reading MBR: OK`, `Reading BPB: FAT16`, and `Hooking Up Xbios Vectors`.)*
+```text
+SD Card on Extended Joystick Port A
+Original Idea and Help by Zerosquare
+Driver v1.8 API by Orion_ [2020]
+SD Init: OK
+Reading MBR: OK
+Reading BPB: FAT16
+Hooking Up Xbios Vectors
+```
 
 ### Option 2: Cartridge Port Boot ROM (`sdextjoycart*.rom`)
 
@@ -100,7 +147,7 @@ Every MBR and boot sector write is read back and verified, and `SDPART` automati
 
 ## Building from Source
 
-Assemble `.prg`, `.acc`, and `.tos` tools with `vasmm68k_mot`:
+Assemble `.prg` and `.acc` binaries with `vasmm68k_mot`:
 
 ```bash
 vasmm68k_mot -Ftos -m68000 -o sdextjoy.prg sdextjoy.s

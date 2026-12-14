@@ -7,6 +7,9 @@ atari/
 # Unrelated/empty scratch files
 acsi2stm.*
 
+# Third-party schematic image (replaced by text diagram in README)
+schematic.GIF
+
 # Temporary test outputs
 TESTEX.TXT
 TESTEX.TMP
