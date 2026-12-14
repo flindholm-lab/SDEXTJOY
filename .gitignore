@@ -1,0 +1,13 @@
+# Unrelated Atari disk tools/software (96 MB)
+atari/
+
+# Backup and distribution archives
+*.zip
+
+# Unrelated/empty scratch files
+acsi2stm.*
+
+# Temporary test outputs
+TESTEX.TXT
+TESTEX.TMP
+*.tmp
