@@ -71,10 +71,11 @@ SD cards operate at **3.3 V**, whereas the Atari STe Extended Joystick Port A (1
 | File | Purpose |
 | :--- | :--- |
 | `sdextjoy.prg` / `sdextjoy.s` | Resident BIOS driver (`hdv_bpb`, `hdv_rw`, `hdv_mediach`) for `AUTO\` or Desktop launch |
+| `sdexbjoy.prg` / `sdexbjoy.s` | Experimental high-speed driver (bit-shift RX + 256-entry TX jump-table LUT + `CMD18`/`CMD25` multi-block) |
 | `sdextjoy.acc` / `sdextjoyacc.s` | GEM desk accessory (**SD Card Mount**) for mounting, unmounting, and hot-swapping SD cards |
 | `sdpart.prg` / `sdpart.s` | Interactive FAT16 partitioner & formatter for SD cards |
 | `sdextjoycart*.rom` / `sdextjoycart.s` | Bootable Atari cartridge ROM builds (32 KB / 64 KB full and hi/lo EPROM splits) |
-| `sdextjoy_enchanced.st` | 720 KB floppy image with `SDEXTJOY.PRG`, `SDEXTJOY.ACC`, `SDPART.PRG`, and cartridge ROMs |
+| `sdextjoy_enchanced.st` | 720 KB floppy image with `SDEXTJOY.PRG`, `SDEXBJOY.PRG`, `SDEXTJOY.ACC`, `SDPART.PRG`, `TESTEX.PRG`, and cartridge ROMs |
 | `testex.prg` / `testex.s` / `testex.st` | Hardware/BPB diagnostics, `Rwabs` tracer, and large-file copy test (see [testex.txt](testex.txt)) |
 
 ---
@@ -106,6 +107,17 @@ If you want to boot directly from the SD card without a floppy disk:
 
 - Burn `sdextjoycart_64k.rom` (or the 32 KB `sdextjoycart_32k.rom` / split `*_hi.rom` & `*_lo.rom` EPROM images) onto your cartridge EPROMs.
 - Plug the cartridge into the Atari STe cartridge port, insert your SD card, and power on. The driver initializes before disk boot and mounts your SD partitions automatically.
+
+### Option 3: Experimental High-Speed Driver (`sdexbjoy.prg`)
+
+`sdexbjoy.prg` (built from [sdexbjoy.s](sdexbjoy.s)) is an experimental speedup edition of the v1.9 driver for faster SD card reads and writes. Use it **instead of** `sdextjoy.prg` (do not place both in `AUTO\` — whichever loads first claims the driver hook).
+
+Speedups enabled in the default `sdexbjoy.prg` build:
+- **Fast bit-shift reads (`spi_addb_recv_block`):** Replaces the `ReverseByteTable` byte-reversal read loop with an unrolled modulo-256 `add.b` bit-shift accumulator (`~228` cycles/byte).
+- **Direct TX jump-table lookup (`InitTxJumpTable`):** Generates a 256-entry 68000 jump table (`9,216` bytes in BSS) at startup so SPI output bytes jump directly to an unrolled TX sequence (`~190` cycles/byte).
+- **Multi-block transfers (`USE_MULTIBLOCK = 1`):** Uses `CMD18`/`CMD12` for multi-sector reads and `CMD25` for multi-sector writes, with automatic fallback to single-block `CMD17`/`CMD24` retries on error.
+
+[sdexbjoy.s](sdexbjoy.s) also includes optional compile-time switches (`BLIT_ENABLE_READ`, `BLIT_ENABLE_WRITE` for STe BLiTTER acceleration, and `CRC16_GUARD` for CCITT-16 read verification).
 
 ---
 
@@ -141,7 +153,7 @@ Every MBR and boot sector write is read back and verified, and `SDPART` automati
   - **Atari TOS 1.x / 2.x (≥1 MB RAM):** Up to **510 MB** per partition safely (uses 16 KB logical sector scaling via 4 × 16 KB BCBs).
   - **Atari TOS 1.x / 2.x (512 KB RAM):** Up to **255 MB** per partition safely (uses 8 KB logical sector scaling via 4 × 8 KB BCBs).
   - **EmuTOS:** Up to **~2 GB** (standard FAT16 max with 512-byte sectors and `lrecno`).
-- **Speed & large file copies:** Because SPI is CPU bit-banged over the joystick port, sustained throughput is roughly **20–26 KB/s**. Large files take time to copy, and `SD_WriteData` enforces a **500 ms** write-busy timeout per 512-byte sector (`SD_waitNotBusy`).
+- **Speed & large file copies:** Standard `sdextjoy.prg` bit-banged SPI runs around **20–26 KB/s** on an 8 MHz STe (faster on Falcon, or with experimental `sdexbjoy.prg`), and v1.9 enforces a **1.75 s** write-busy timeout per sector (`SD_waitNotBusy`) with per-sector retries (`3` attempts).
 - **Troubleshooting:** If you run into mount errors or big-file copy issues, run `TESTEX.PRG` (see [testex.txt](testex.txt)) to dump your TOS/BCB/MBR/BPB geometry and trace `Rwabs` timings to `A:\TESTEX.TXT`.
 
 ---
@@ -152,6 +164,7 @@ Assemble `.prg` and `.acc` binaries with `vasmm68k_mot`:
 
 ```bash
 vasmm68k_mot -Ftos -m68000 -o sdextjoy.prg sdextjoy.s
+vasmm68k_mot -Ftos -m68000 -o sdexbjoy.prg sdexbjoy.s
 vasmm68k_mot -Ftos -m68000 -o sdextjoy.acc sdextjoyacc.s
 vasmm68k_mot -Ftos -m68000 -o sdpart.prg sdpart.s
 vasmm68k_mot -Ftos -m68000 -o testex.prg testex.s
