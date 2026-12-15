@@ -34,6 +34,7 @@ If at least one hard/SD drive is mounted, you can choose:
   [2] 1 MB   write/read/verify test
   [3] 2 MB   write/read/verify test
   [4] 4 MB   write/read/verify test
+  [5] 20 MB  write/read/verify test
   [N] Select next drive (shown if multiple partitions are mounted)
   [S] Skip write test (diagnostics only)
 

@@ -10,8 +10,8 @@
 ;
 ; Fully compatible with SDMOUNT.ACC and SDPART.PRG via the standard SD_API_Table ABI.
 ;
-; Based on original driver by Orion_ [2020].
-; Hardened, hot-swap stabilized, and converted to Cartridge ROM [2026].
+; Based on original driver by Orion_ [2020] (original idea by Zerosquare).
+; Enhanced by Ninjabuffy [2026] (v1.9: BCB scaling, Falcon/CT60 timeouts, retries, ROM boot).
 ;
 
 	org	$FA0000
@@ -140,8 +140,8 @@ CartridgeHeader:
 	dc.l	0				; CA_NEXT: No next application
 	dc.l	$08000000+CartInit		; CA_INIT: bit 3 set = execute before disk boot!
 	dc.l	CartRun				; CA_RUN: entry point if run from desktop
-	dc.w	$4600				; CA_TIME: 08:48:00
-	dc.w	$5CEB				; CA_DATE: 2026-11-11
+	dc.w	$6560				; CA_TIME: 12:43:00
+	dc.w	$5D8F				; CA_DATE: 2026-12-15
 	dc.l	CartCodeEnd-CartridgeHeader	; CA_SIZE: size of program in bytes
 	dc.b	"SDEXTJOY.PRG",0		; CA_NAME: DOS 8.3 filename + null
 	even
@@ -327,7 +327,7 @@ InstallCartWorkspace:
 
 	; 4. Initialize public SD_API_Table in RAM workspace (+0 through +46)
 	move.l	#INSTALL_MARKER,WS_API_TABLE+0(a6)
-	move.w	#$0108,WS_API_TABLE+4(a6)	; Driver version 1.8
+	move.w	#$0109,WS_API_TABLE+4(a6)	; Driver version 1.9
 
 	lea	WS_API_MOUNT(a6),a0
 	move.l	a0,WS_API_TABLE+6(a6)		; +6: SD_Mount
@@ -718,12 +718,17 @@ ROM_SD_ReadCapacity:
 	tst.b	d0
 	bne	.cap_fail_cs
 
-	move.w	#2000,d3
+	move.l	$4BA.w,d4
+	addi.l	#100,d4				; 500 ms deadline for CSD data token
+.wait_chunk:
+	moveq	#63,d3
 .wait_token:
 	bsr	spi_recv_byte
 	cmpi.b	#$FE,d0
 	beq.s	.got_token
 	dbra	d3,.wait_token
+	cmp.l	$4BA.w,d4
+	bhi.s	.wait_chunk
 	bra	.cap_fail_cs
 
 .got_token:
@@ -1181,7 +1186,10 @@ spi_fast_recv_block:
 	or.w	#JOY_SPI_SCK_HIGH|JOY_SPI_DATA_1,d1
 	or.w	#JOY_SPI_SCK_LOW|JOY_SPI_DATA_1,d2
 .nextblock:
-	move.w	#4095,d4			; data token timeout (~150 ms)
+	move.l	$4BA.w,d0
+	addi.l	#100,d0				; 500 ms deadline (SDHC T_NAC max 100 ms)
+.retry_chunk:
+	moveq	#63,d4				; poll _hz_200 every 64 bytes
 .retry:
 	REPT	8
 	move.w	d1,(a1)
@@ -1193,6 +1201,9 @@ spi_fast_recv_block:
 	cmpi.b	#$FF,d3
 	bne.s	.notbusy
 	dbra	d4,.retry
+	cmp.l	$4BA.w,d0
+	bhi.s	.retry_chunk
+	bra	.out
 .notbusy:
 	cmpi.b	#$7F,d3				; $FE reversed
 	bne	.out
@@ -1236,7 +1247,7 @@ SD_BuildCmd:
 SD_waitNotBusy:
 	movem.l	d0-d3/a0-a2,-(a7)
 	move.l	$4BA.w,d3
-	addi.l	#100,d3				; 500 ms deadline
+	addi.l	#350,d3				; 1.75 s deadline (covers SDHC AU erase/GC stalls)
 .retry:
 	bsr	spi_recv_byte
 	cmpi.b	#$FF,d0
@@ -1293,11 +1304,13 @@ ROM_SD_ReadData:
 	moveq	#-1,d0
 	rts
 .do_read:
-	movem.l	d3-d6/a2-a4,-(a7)
+	movem.l	d3-d7/a2-a4,-(a7)
 	move.l	a0,a4
 	move.w	d1,d5
 	move.l	d0,d6
 .nextblockk:
+	moveq	#2,d7				; up to 3 attempts per sector
+.read_retry:
 	bsr	spi_wake
 	move.l	d6,d2
 	cmpi.b	#3,WS_SD_TYPE(a6)
@@ -1309,11 +1322,17 @@ ROM_SD_ReadData:
 	bsr	SD_BuildCmd
 	bsr	SD_cardCommand
 	tst.b	d0
-	bne.s	.fail
+	bne.s	.read_err
 	move.l	a4,a0
 	bsr	spi_fast_recv_block
-	tst.b	d0
-	bne.s	.fail
+	tst.l	d0
+	beq.s	.read_ok
+.read_err:
+	bsr	spi_cs_high
+	bsr	spi_recv_byte
+	dbra	d7,.read_retry
+	bra.s	.fail
+.read_ok:
 	lea	512(a4),a4
 	addq.l	#1,d6
 	subq.w	#1,d5
@@ -1321,13 +1340,13 @@ ROM_SD_ReadData:
 	bsr	spi_cs_high
 	bsr	spi_recv_byte
 	moveq	#0,d0
-	movem.l	(a7)+,d3-d6/a2-a4
+	movem.l	(a7)+,d3-d7/a2-a4
 	rts
 .fail:
 	bsr	spi_cs_high
 	bsr	spi_recv_byte
 	moveq	#-1,d0
-	movem.l	(a7)+,d3-d6/a2-a4
+	movem.l	(a7)+,d3-d7/a2-a4
 	rts
 
 ;----------------------------------------
@@ -1344,11 +1363,13 @@ ROM_SD_WriteData:
 	moveq	#-1,d0
 	rts
 .do_write:
-	movem.l	d3-d6/a2-a4,-(a7)
+	movem.l	d3-d7/a2-a4,-(a7)
 	move.l	a0,a4
 	move.w	d1,d5
 	move.l	d0,d6
 .nextblockk:
+	moveq	#2,d7				; up to 3 attempts per sector
+.write_retry:
 	bsr	spi_wake
 	move.l	d6,d2
 	cmpi.b	#3,WS_SD_TYPE(a6)
@@ -1360,7 +1381,7 @@ ROM_SD_WriteData:
 	bsr	SD_BuildCmd
 	bsr	SD_cardCommand
 	tst.b	d0
-	bne	.fail
+	bne.s	.write_err
 	bsr	spi_recv_byte
 	lea	WRITE_DATA_START(pc),a0
 	moveq	#1,d0
@@ -1374,23 +1395,29 @@ ROM_SD_WriteData:
 	bsr	spi_recv_byte
 	andi.b	#DATA_RES_MASK,d0
 	cmpi.b	#DATA_RES_ACCEPTED,d0
-	bne	.fail
+	bne.s	.write_err
 	bsr	SD_waitNotBusy
-	bne	.fail
+	beq.s	.write_ok
+.write_err:
+	bsr	spi_cs_high
+	bsr	spi_recv_byte
+	dbra	d7,.write_retry
+	bra.s	.fail
+.write_ok:
 	lea	512(a4),a4
 	addq.l	#1,d6
 	subq.w	#1,d5
-	bne	.nextblockk
+	bne.s	.nextblockk
 	bsr	spi_cs_high
 	bsr	spi_recv_byte
 	moveq	#0,d0
-	movem.l	(a7)+,d3-d6/a2-a4
+	movem.l	(a7)+,d3-d7/a2-a4
 	rts
 .fail:
 	bsr	spi_cs_high
 	bsr	spi_recv_byte
 	moveq	#-1,d0
-	movem.l	(a7)+,d3-d6/a2-a4
+	movem.l	(a7)+,d3-d7/a2-a4
 	rts
 
 ;----------------------------------------
@@ -1588,29 +1615,30 @@ ROM_hdv_rw:
 	lea	WS_SD_DRIVE(a6),a0
 	lea	WS_SD_FIRST_SECTOR(a6),a1
 	lea	WS_PART_INFO(a6),a2
-	lea	WS_SD_MEDIACH_FLAG(a6),a3
-	moveq	#mbr_n_partitions-1,d1
+	moveq	#0,d1				; slot index 0..3 (preserve caller a3)
 .next:
 	move.w	(a0)+,d0
 	cmp.w	14(a7),d0
 	beq.s	.DevOK
 	addq.l	#4,a1
 	adda.w	#PART_INFO_SIZE,a2
-	addq.l	#1,a3
-	dbra	d1,.next
+	addq.w	#1,d1
+	cmpi.w	#mbr_n_partitions,d1
+	blo.s	.next
 
 .chain:
 	jmp	WS_OLD_HDV_RW(a6)
 
 .DevOK:
+	lea	WS_SD_MEDIACH_FLAG(a6),a0
 	tst.l	6(a7)
 	bne.s	.has_buf
-	move.b	11(a7),(a3)
+	move.b	11(a7),(a0,d1.w)
 	bra.w	.mediach_noop
 .has_buf:
 	btst.b	#1,5(a7)
 	bne.s	.chk_ok
-	tst.b	(a3)
+	tst.b	(a0,d1.w)
 	beq.s	.chk_ok
 	moveq	#-14,d0				; E_CHNG
 	rts
@@ -1658,13 +1686,19 @@ ROM_hdv_rw:
 	cmp.l	p_l_data_l(a2),d7
 	bcs.s	.srw_meta
 
+.srw_bulk_loop:
 	move.l	d7,d0
 	sub.l	p_l_data_l(a2),d0
 	move.w	p_shift_w(a2),d2
 	lsl.l	d2,d0
 	add.l	p_data_off_l(a2),d0
 	add.l	a3,d0
-	move.w	d5,d1
+	move.w	d5,d3
+	cmpi.w	#256,d3
+	bls.s	.bulk_cnt_ok
+	move.w	#256,d3
+.bulk_cnt_ok:
+	move.w	d3,d1
 	lsl.w	d2,d1
 	movea.l	a4,a0
 	tst.b	d4
@@ -1672,12 +1706,22 @@ ROM_hdv_rw:
 	bsr	ROM_SD_ReadData
 	tst.l	d0
 	bne	.srw_read_err
-	bra	.srw_ok
+	bra.s	.srw_bulk_next
 .srw_bulk_wr:
 	bsr	ROM_SD_WriteData
 	tst.l	d0
 	bne	.srw_write_err
-	bra	.srw_ok
+.srw_bulk_next:
+	sub.w	d3,d5
+	beq	.srw_ok
+	moveq	#0,d0
+	move.w	d3,d0
+	add.l	d0,d7
+	move.w	p_shift_w(a2),d2
+	addi.w	#9,d2
+	lsl.l	d2,d0
+	adda.l	d0,a4
+	bra.s	.srw_bulk_loop
 
 .srw_meta:
 	move.w	p_shift_w(a2),d2
@@ -1942,9 +1986,10 @@ WRITE_DATA_START:		dc.b	$FE
 
 MsgInit:
 	dc.b	$0D,$0A,$1B,$70
-	dc.b	"SDEXTJOY Boot Cartridge v1.8 (ROM)"
+	dc.b	"SDEXTJOY Boot Cartridge v1.9 (ROM)"
 	dc.b	$0D,$0A,$1B,$71
-	dc.b	"SD on STe Extended Joystick Port A",$0D,$0A
+	dc.b	"Original by Orion_ / Zerosquare",$0D,$0A
+	dc.b	"Enhanced by Ninjabuffy [2026]",$0D,$0A
 	dc.b	"SD Init: ",0
 
 MsgOK:		dc.b	"OK",0
@@ -1959,8 +2004,9 @@ MsgHook:	dc.b	"Hooked BIOS Vectors",$0D,$0A,0
 MsgCartRunBanner:
 	dc.b	$1B,$45				; Clear screen
 	dc.b	"========================================",$0D,$0A
-	dc.b	"  SDEXTJOY Cartridge Boot Driver v1.8   ",$0D,$0A
-	dc.b	"  SD Card on STe Extended Joy Port A    ",$0D,$0A
+	dc.b	"  SDEXTJOY Cartridge Boot Driver v1.9   ",$0D,$0A
+	dc.b	"  Original by Orion_ / Zerosquare       ",$0D,$0A
+	dc.b	"  Enhanced by Ninjabuffy [2026]         ",$0D,$0A
 	dc.b	"========================================",$0D,$0A,$0D,$0A,0
 
 MsgMountedDrives:

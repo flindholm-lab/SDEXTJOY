@@ -3,7 +3,7 @@
 ;
 ; Captures OS/TOS environment, _bufl BCB chains, SDEXTJOY API state,
 ; MBR + partition boot sectors, live BIOS Getbpb() + GEMDOS Dfree(),
-; runs an optional 256 KB - 4 MB write/read/verify stress test while
+; runs an optional 256 KB - 20 MB write/read/verify stress test while
 ; tracing all Rwabs calls, and saves the report to Floppy (A:\TESTEX.TXT)
 ; or SD Disk (X:\TESTEX.TXT) after the test finishes.
 ;
@@ -60,6 +60,8 @@ Start:
 	beq.s	.test_2m
 	cmpi.b	#'4',d0
 	beq.s	.test_4m
+	cmpi.b	#'5',d0
+	beq.s	.test_20m
 	bra.s	.ask_test
 
 .next_drive:
@@ -77,6 +79,9 @@ Start:
 	bra.s	.do_stress
 .test_4m:
 	move.w	#128,test_chunks	; 128 * 32 KB = 4 MB
+	bra.s	.do_stress
+.test_20m:
+	move.w	#640,test_chunks	; 640 * 32 KB = 20 MB
 
 .do_stress:
 	bsr	RunStressTest
@@ -2044,6 +2049,7 @@ MsgTestMenu:
 	dc.b	"[2] 1 MB   write/read test",$0D,$0A
 	dc.b	"[3] 2 MB   write/read test",$0D,$0A
 	dc.b	"[4] 4 MB   write/read test",$0D,$0A
+	dc.b	"[5] 20 MB  write/read test",$0D,$0A
 	dc.b	"[S] Skip write test (diag only)",$0D,$0A,0
 MsgNextDrvOpt:	dc.b	"[N] Select next drive",$0D,$0A,0
 MsgPrompt:	dc.b	"> ",0

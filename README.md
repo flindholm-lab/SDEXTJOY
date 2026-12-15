@@ -5,7 +5,7 @@ An SD / SDHC card driver, cartridge boot ROM, FAT16 partitioner, desk accessory,
 ## History & Credits
 
 - **Original driver (v1.8 API, 2020):** Originally written by **Orion\_**, based on the original idea and help by **Zerosquare**.
-- **Enhanced version:** Improved and extended by **Fredrik Lindholm (`flindholm-lab`)** with large-partition logical sector scaling (`>32 MB` support on Atari TOS 1.x/2.x via expanded `_bufl` BCBs), hardened SPI/SDHC initialization and hot-swap handling, bootable cartridge ROM builds (`sdextjoycart*.rom`), updated `SDPART.PRG` / `SDEXTJOY.ACC` tooling, and `TESTEX.PRG` diagnostics.
+- **Enhanced version (v1.9):** Improved and extended by **Ninjabuffy** (`flindholm-lab`) with large-partition logical sector scaling (`>32 MB` support on Atari TOS 1.x/2.x via expanded `_bufl` BCBs), `_hz_200` timer-based read/write timeouts and sector retries (Falcon/CT60/STe compatible), bootable cartridge ROM builds (`sdextjoycart*.rom`), updated `SDPART.PRG` / `SDEXTJOY.ACC` tooling, and `TESTEX.PRG` diagnostics.
 - Licensed under the [GNU GPLv3](LICENSE).
 
 ---
@@ -92,7 +92,8 @@ When the driver loads with a formatted SD card inserted, it initializes the card
 ```text
 SD Card on Extended Joystick Port A
 Original Idea and Help by Zerosquare
-Driver v1.8 API by Orion_ [2020]
+Driver v1.9 API by Orion_ [2020]
+Enhanced by Ninjabuffy [2026]
 SD Init: OK
 Reading MBR: OK
 Reading BPB: FAT16
